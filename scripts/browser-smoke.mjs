@@ -6,12 +6,13 @@ import { join } from "node:path";
 
 const url =
   process.env.STAR_SLING_URL ||
-  "http://localhost:5224/index.html?date=2026-06-04&v=browser-smoke";
+  `http://127.0.0.1:${process.env.STAR_SLING_PORT || 5224}/index.html?date=2026-06-04&v=browser-smoke`;
 const chromePath =
   process.env.CHROME_BIN ||
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const port = Number(process.env.CDP_PORT || await findFreePort());
+const cdpPort = Number(process.env.CDP_PORT || await findFreePort());
 const userDataDir = await mkdtemp(join(tmpdir(), "star-sling-chrome-"));
+let server;
 
 const chrome = spawn(chromePath, [
   "--headless=new",
@@ -19,7 +20,7 @@ const chrome = spawn(chromePath, [
   "--no-first-run",
   "--no-default-browser-check",
   "--remote-debugging-address=127.0.0.1",
-  `--remote-debugging-port=${port}`,
+  `--remote-debugging-port=${cdpPort}`,
   `--user-data-dir=${userDataDir}`,
   "about:blank"
 ], {
@@ -27,7 +28,14 @@ const chrome = spawn(chromePath, [
 });
 
 try {
-  await waitForChrome(port);
+  if (!process.env.STAR_SLING_URL) {
+    server = spawn("python3", ["-m", "http.server", String(process.env.STAR_SLING_PORT || 5224), "--bind", "127.0.0.1"], {
+      stdio: "ignore"
+    });
+    await waitForServer(url);
+  }
+
+  await waitForChrome(cdpPort);
   const desktop = await runViewport({ width: 1280, height: 860, mobile: false });
   const mobile = await runViewport({ width: 390, height: 844, mobile: true });
   console.log(
@@ -35,7 +43,9 @@ try {
       `mobile overflow ${mobile.layout.scrollWidth}/${mobile.layout.clientWidth}`
   );
 } finally {
+  if (server && !server.killed) server.kill("SIGTERM");
   chrome.kill("SIGTERM");
+  if (server) await waitForExit(server);
   await waitForExit(chrome);
   await rm(userDataDir, { force: true, recursive: true, maxRetries: 5, retryDelay: 120 });
 }
@@ -56,8 +66,20 @@ async function runViewport(viewport) {
 
   const loaded = await evaluate(cdp, `(() => {
     const root = document.documentElement;
-    const canvas = document.querySelector('#field').getBoundingClientRect();
-    const start = document.querySelector('#start-button').getBoundingClientRect();
+    const canvasNode = document.querySelector('#field');
+    const startNode = document.querySelector('#start-button');
+    if (!canvasNode || !startNode) {
+      return {
+        title: document.title,
+        h1: document.querySelector('h1')?.textContent || '',
+        missingGameNodes: true,
+        bodyText: document.body.textContent.slice(0, 120),
+        scrollWidth: root.scrollWidth,
+        clientWidth: root.clientWidth
+      };
+    }
+    const canvas = canvasNode.getBoundingClientRect();
+    const start = startNode.getBoundingClientRect();
     return {
       title: document.title,
       h1: document.querySelector('h1')?.textContent,
@@ -153,6 +175,22 @@ async function waitForChrome(debugPort) {
   throw new Error("Chrome remote debugging port did not become ready");
 }
 
+async function waitForServer(target) {
+  const deadline = Date.now() + 10000;
+  let lastError;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(target);
+      if (response.ok) return;
+      lastError = new Error(`${target} returned ${response.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+    await delay(100);
+  }
+  throw lastError || new Error(`Timed out waiting for ${target}`);
+}
+
 async function fetchJson(requestUrl) {
   const response = await fetch(requestUrl);
   if (!response.ok) throw new Error(`${requestUrl} returned ${response.status}`);
@@ -160,7 +198,7 @@ async function fetchJson(requestUrl) {
 }
 
 async function createTarget(targetUrl) {
-  const requestUrl = `http://127.0.0.1:${port}/json/new?${encodeURIComponent(targetUrl)}`;
+  const requestUrl = `http://127.0.0.1:${cdpPort}/json/new?${encodeURIComponent(targetUrl)}`;
   const response = await fetch(requestUrl, { method: "PUT" });
   if (!response.ok) throw new Error(`${requestUrl} returned ${response.status}`);
   return response.json();

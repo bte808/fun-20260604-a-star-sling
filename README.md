@@ -47,6 +47,8 @@ For a browser smoke check with local Chrome:
 npm run verify:browser
 ```
 
+The browser smoke script starts a local static server automatically unless `STAR_SLING_URL` is provided.
+
 ## Core play loop
 
 1. Press `Start Round`.

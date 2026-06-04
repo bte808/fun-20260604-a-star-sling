@@ -1,6 +1,6 @@
 {
   "name": "fun-20260604-a-star-sling",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A no-dependency daily browser game about slinging a tiny star core through a constellation field.",
   "type": "module",
   "scripts": {
